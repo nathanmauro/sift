@@ -1,0 +1,21 @@
+[project]
+name = "sift"
+version = "0.1.0"
+description = "Gmail TUI that learns what matters to you and suggests what to hide"
+requires-python = ">=3.12"
+dependencies = ["textual>=1.0"]
+
+[project.scripts]
+sift = "sift.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

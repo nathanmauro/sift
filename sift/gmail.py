@@ -7,6 +7,7 @@ import html
 import json
 import re
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import getaddresses, parseaddr
 from typing import Callable
@@ -16,6 +17,8 @@ from .store import Message, Store
 HEADERS = ["From", "To", "Cc", "Subject", "List-Id", "List-Unsubscribe"]
 PAGE_SIZE = 500
 WORKERS = 8
+QUOTA_RETRIES = 6
+TOKEN_CACHE = "~/.config/gws/token_cache.json"
 
 SCOPE_HINT = (
     "gws has no Gmail read scope yet. Grant it (keeps your existing scopes) with:\n"
@@ -29,6 +32,12 @@ SCOPE_HINT = (
     "https://www.googleapis.com/auth/gmail.readonly"
 )
 
+STALE_TOKEN_HINT = (
+    "gws holds the Gmail read scope, but its cached access token predates the grant.\n"
+    "Move the cache aside so gws mints a fresh token from the refresh token:\n"
+    f"  mv {TOKEN_CACHE} {TOKEN_CACHE}.stale"
+)
+
 
 class GmailError(RuntimeError):
     pass
@@ -40,24 +49,56 @@ def _call(resource: list[str], params: dict, paged: bool = False) -> list[dict]:
     if paged:
         command += ["--page-all", "--page-limit", "40"]
 
-    result = subprocess.run(command, capture_output=True, text=True)
-    documents = _json_documents(result.stdout)
+    # Gmail meters per user per minute, so a parallel sync bursts past it; back off and retry.
+    for attempt in range(QUOTA_RETRIES + 1):
+        result = subprocess.run(command, capture_output=True, text=True)
+        documents = _json_documents(result.stdout)
+        message = _error_message(documents)
 
-    for document in documents:
-        error = document.get("error")
+        if message is None:
+            break
 
-        if error:
-            message = error.get("message", "unknown error")
+        if _is_quota(message) and attempt < QUOTA_RETRIES:
+            time.sleep(2**attempt)
+            continue
 
-            if "insufficient" in message.lower():
-                raise GmailError(SCOPE_HINT)
+        if "insufficient" in message.lower():
+            raise GmailError(_scope_hint())
 
-            raise GmailError(f"Gmail API: {message}")
+        raise GmailError(f"Gmail API: {message}")
 
     if not documents:
         raise GmailError(f"gws returned nothing usable: {result.stderr.strip()[:300]}")
 
     return documents
+
+
+def _error_message(documents: list[dict]) -> str | None:
+    for document in documents:
+        error = document.get("error")
+
+        if error:
+            return error.get("message", "unknown error")
+
+    return None
+
+
+def _is_quota(message: str) -> bool:
+    lowered = message.lower()
+
+    return "quota exceeded" in lowered or "rate limit" in lowered
+
+
+def _scope_hint() -> str:
+    """A 403 after granting the scope means gws is replaying an access token from before it."""
+    result = subprocess.run(["gws", "auth", "status"], capture_output=True, text=True)
+    status = _json_documents(result.stdout)
+    scopes = status[0].get("scopes", []) if status else []
+
+    if "https://www.googleapis.com/auth/gmail.readonly" in scopes:
+        return STALE_TOKEN_HINT
+
+    return SCOPE_HINT
 
 
 def _json_documents(text: str) -> list[dict]:

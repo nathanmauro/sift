@@ -9,11 +9,21 @@ Proof of concept. It only reads Gmail: done, star, hide and teach are stored loc
 
 ```sh
 uv run sift --demo        # synthetic mailbox, nothing leaves the machine
-uv run sift sync          # mirror the last 60 days of Gmail through the gws CLI
+uv run sift sync          # copy up to 800 mails from the last 60 days, through the gws CLI
 uv run sift               # triage your real mail
 uv run sift stats         # what it learned and what it would hide, as text
 uv run pytest
 ```
+
+You need Python 3.12+ and [uv](https://docs.astral.sh/uv/). The demo needs nothing else.
+
+For real mail, install [gws](https://github.com/googleworkspace/cli) and sign it in with the
+`gmail.readonly` scope. That is the only scope sift needs. If gws doesn't have it yet, sift prints a
+login command that also asks for Calendar, Docs, Drive, Tasks and Gmail compose. Trim that list
+before you run it.
+
+`sift sync --days N --max N` changes how much it copies. The copy is an unencrypted SQLite file at
+`~/.local/share/sift/gmail.db`.
 
 ## How it learns
 
